@@ -60,7 +60,7 @@ RUN \
     # && (não ;) — uma falha no build do frontend deve abortar a imagem, senão
     # o post-build (cópia de public/assets → dist/assets) é pulado em silêncio
     NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}" npm run frontend && \
-    test -f client/dist/assets/logo.svg && \
+    test -f client/dist/assets/logo-outtech.png && \
     npm prune --production && \
     npm cache clean --force
 

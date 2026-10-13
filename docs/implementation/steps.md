@@ -38,7 +38,7 @@
 ```
 client/src/components/Auth/           → componentes de login/registro
 client/src/style.css                  → variáveis CSS globais (cores, fontes)
-client/public/assets/logo.svg         → logo principal — substituir
+client/public/assets/logo-outtech.png    → logo principal (variante escura: logo-outtech-dark.png)
 client/public/manifest.json           → nome e ícone do app (PWA futuro)
 client/index.html                     → <title> e meta tags
 ```
