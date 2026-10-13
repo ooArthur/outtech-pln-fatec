@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Base de Conhecimento Financeira">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1729"/>
+      <stop offset="0.55" stop-color="#1E5A8A"/>
+      <stop offset="1" stop-color="#2BB3E0"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#7FE7C4"/>
+      <stop offset="1" stop-color="#BFefff"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <!-- brain / circuit -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.95">
+    <path d="M30.5 17 C21 15.5 16.5 23 19.6 28 C14.5 30 15.2 38 21 39 C20.6 45 28.5 46.5 30.5 41.5"/>
+    <path d="M33.5 17 C43 15.5 47.5 23 44.4 28 C49.5 30 48.8 38 43 39 C43.4 45 35.5 46.5 33.5 41.5"/>
+    <line x1="32" y1="16" x2="32" y2="47"/>
+    <path d="M24 25 H29 M35 25 H40 M24 33 H28 M36 33 H40"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="19.6" cy="28" r="2.1"/><circle cx="21" cy="39" r="2.1"/>
+    <circle cx="44.4" cy="28" r="2.1"/><circle cx="43" cy="39" r="2.1"/>
+    <circle cx="32" cy="23" r="2.1"/><circle cx="32" cy="34" r="2.1"/>
+  </g>
+  <!-- finance spark: upward bars -->
+  <g fill="url(#spark)">
+    <rect x="40" y="46" width="3.4" height="6" rx="1"/>
+    <rect x="45" y="42" width="3.4" height="10" rx="1"/>
+    <rect x="50" y="38" width="3.4" height="14" rx="1"/>
+  </g>
+</svg>

@@ -1,0 +1,219 @@
+# Bancos de apoio do AiHub (ambiente de teste / consumo mínimo) — namespace aihub.
+# Nomes de service batem com o aihub-env: app-mongodb, app-meilisearch, app-rag.
+# Schedulam em nós gerais (sem toleration), deixando os nós ai-hub3 para o app.
+---
+# ── MongoDB ──────────────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: app-mongodb-data, namespace: aihub }
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app-mongodb, namespace: aihub }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: app-mongodb } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: app-mongodb } }
+    spec:
+      containers:
+        - name: mongodb
+          image: mongo:7
+          args: ["--quiet"]
+          # M3: MongoDB here runs WITHOUT authentication. To enable auth, uncomment the env
+          # below AND, in the SAME change: (1) add MONGO_INITDB_ROOT_USERNAME and
+          # MONGO_INITDB_ROOT_PASSWORD keys to the aihub-env Secret; (2) update the app
+          # Deployment's MONGO_URI to
+          # mongodb://<user>:<pass>@app-mongodb:27017/AIHub?authSource=admin. The root user
+          # is created ONLY on a fresh PVC — an existing app-mongodb-data volume needs the user
+          # created manually. Applying auth without steps 1-2 WILL break the app pod, so this is
+          # left commented until the coordinated rollout is done.
+          # env:
+          #   - name: MONGO_INITDB_ROOT_USERNAME
+          #     valueFrom: { secretKeyRef: { name: aihub-env, key: MONGO_INITDB_ROOT_USERNAME } }
+          #   - name: MONGO_INITDB_ROOT_PASSWORD
+          #     valueFrom: { secretKeyRef: { name: aihub-env, key: MONGO_INITDB_ROOT_PASSWORD } }
+          # L7: the mongo image starts as root to fix /data/db perms then drops to the mongodb
+          # user, so runAsNonRoot / readOnlyRootFilesystem / drop-ALL-caps are intentionally NOT
+          # set (they would break the entrypoint). The two settings below harden safely for any UID.
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+          ports: [{ containerPort: 27017 }]
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /data/db }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: app-mongodb-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app-mongodb, namespace: aihub }
+spec:
+  selector: { app: app-mongodb }
+  ports: [{ port: 27017, targetPort: 27017 }]
+# M3/security: add a NetworkPolicy restricting ingress on 27017 to the app pod only, e.g.:
+#   apiVersion: networking.k8s.io/v1
+#   kind: NetworkPolicy
+#   metadata: { name: app-mongodb-allow-app, namespace: aihub }
+#   spec:
+#     podSelector: { matchLabels: { app: app-mongodb } }
+#     policyTypes: ["Ingress"]
+#     ingress:
+#       - from: [{ podSelector: { matchLabels: { app: aihub } } }]
+#         ports: [{ protocol: TCP, port: 27017 }]
+# NOTE: EKS enforces NetworkPolicy only with the VPC CNI network-policy feature (or Calico)
+# enabled — verify the cluster enforces it before relying on this.
+---
+# ── MeiliSearch ──────────────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: app-meilisearch-data, namespace: aihub }
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app-meilisearch, namespace: aihub }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: app-meilisearch } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: app-meilisearch } }
+    spec:
+      containers:
+        - name: meilisearch
+          image: getmeili/meilisearch:v1.12
+          env:
+            - name: MEILI_HOST
+              value: "http://0.0.0.0:7700"
+            - name: MEILI_NO_ANALYTICS
+              value: "true"
+            - name: MEILI_ENV
+              value: "production"
+            - name: MEILI_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: aihub-env, key: MEILI_MASTER_KEY } }
+          # L7: safe baseline hardening (no UID assumptions).
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+          ports: [{ containerPort: 7700 }]
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /meili_data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: app-meilisearch-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app-meilisearch, namespace: aihub }
+spec:
+  selector: { app: app-meilisearch }
+  ports: [{ port: 7700, targetPort: 7700 }]
+---
+# ── PGVector (Postgres p/ RAG) ───────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: app-vectordb-data, namespace: aihub }
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app-vectordb, namespace: aihub }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: app-vectordb } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: app-vectordb } }
+    spec:
+      containers:
+        - name: pgvector
+          image: pgvector/pgvector:pg16
+          envFrom: [{ secretRef: { name: app-rag-db } }]
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          # L7: postgres starts as root then drops to the postgres user via its entrypoint, so
+          # runAsNonRoot is NOT set (would break initdb/PVC perms). Below is safe for any UID.
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+          ports: [{ containerPort: 5432 }]
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: app-vectordb-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app-vectordb, namespace: aihub }
+spec:
+  selector: { app: app-vectordb }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+# ── RAG API (LibreChat) ──────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app-rag, namespace: aihub }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: app-rag } }
+  template:
+    metadata: { labels: { app: app-rag } }
+    spec:
+      containers:
+        - name: rag
+          # L7: image pinned to a mutable :latest tag — pin to a specific version or a
+          # sha256 digest (e.g. ...-dev-lite@sha256:<digest>) for reproducible, tamper-evident
+          # deploys. Left as a flag: no stable semver tag is published upstream for this variant.
+          image: ghcr.io/danny-avila/librechat-rag-api-dev-lite:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+          env:
+            - name: RAG_PORT
+              value: "8000"
+            - name: DB_HOST
+              value: app-vectordb
+            - name: DB_PORT
+              value: "5432"
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: app-rag-db, key: POSTGRES_DB } }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: app-rag-db, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-rag-db, key: POSTGRES_PASSWORD } }
+            - name: EMBEDDINGS_PROVIDER
+              value: openai
+            - name: RAG_OPENAI_API_KEY
+              valueFrom: { secretKeyRef: { name: aihub-env, key: OPENAI_API_KEY } }
+          ports: [{ containerPort: 8000 }]
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app-rag, namespace: aihub }
+spec:
+  selector: { app: app-rag }
+  ports: [{ port: 8000, targetPort: 8000 }]

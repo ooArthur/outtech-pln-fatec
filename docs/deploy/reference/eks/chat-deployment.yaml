@@ -1,0 +1,157 @@
+# Deployment do chat AiHub (LibreChat fork). Imagem é atualizada pelo CI via `kubectl set image`
+# (tag = git sha); aqui fica :latest como referência. Secrets vêm de aihub-env (envFrom) e
+# secretKeyRef. Envs de runtime (DOMAIN_*, LOGIN_MAX, IMAGE_GEN_*) versionados aqui.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: aihub
+    env: prod
+  name: aihub
+  namespace: aihub
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: aihub
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: aihub
+        env: prod
+    spec:
+      containers:
+      - env:
+        - name: HOST
+          value: 0.0.0.0
+        - name: NODE_ENV
+          value: production
+        - name: MONGO_URI
+          value: mongodb://app-mongodb:27017/AIHub
+        - name: MEILI_HOST
+          value: http://app-meilisearch:7700
+        - name: RAG_API_URL
+          value: http://app-rag:8000
+        - name: IMAGE_GEN_OAI_BASEURL
+          value: http://litellm-aihub.aihub:4000/v1
+        - name: IMAGE_GEN_OAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aihub-env
+              key: IMAGE_GEN_OAI_API_KEY
+        - name: IMAGE_GEN_OAI_MODEL
+          value: nano-banana-flash
+        - name: GEMINI_IMAGE_MODEL
+          value: gemini-3-pro-image
+        - name: DOMAIN_CLIENT
+          value: https://aihub.example.com
+        - name: DOMAIN_SERVER
+          value: https://aihub.example.com
+        - name: APP_TITLE
+          value: AIHub
+        - name: CUSTOM_FOOTER
+          value: AIHub
+        # 20/5min por IP real (NLB preserve_client_ip + Envoy XFF + TRUST_PROXY=1 validados,
+        # task 3GCFGBX2). O valor 100 era workaround do 429 global pré-virada DNS.
+        - name: LOGIN_MAX
+          value: '20'
+        # Reconcile de custo real via LiteLLM SpendLogs (task 3FPYNHLH).
+        # Sem este env o reconciler fica em no-op; LITELLM_MASTER_KEY vem do secret aihub-env (envFrom).
+        - name: LITELLM_ADMIN_API_BASE
+          value: http://litellm-aihub.aihub:4000
+        - name: REAL_COST_RECONCILE_INTERVAL_MS
+          value: '120000'
+        # Busca web externa (task 3GMWJH6M) — SearXNG self-hosted, custo zero por
+        # query (ver searxng.yaml + bloco webSearch em librechat-config.yaml).
+        # O webSearch só resolve URL via env ${VAR}; por ser env-provided o
+        # preflight de SSRF é pulado, permitindo hostnames internos do cluster.
+        - name: SEARXNG_INSTANCE_URL
+          value: http://searxng.aihub:8080
+        # Scraper Firecrawl DUMMY: key não-vazia só p/ o gate da UI liberar o
+        # toggle; URL noop interno (porta discard) → scrape soft-fail → sobram os
+        # snippets do SearXNG. Nada sai do cluster. Não é segredo (valores fixos).
+        - name: FIRECRAWL_API_KEY
+          value: noop-tier-a
+        - name: FIRECRAWL_API_URL
+          value: http://127.0.0.1:9
+        envFrom:
+        - secretRef:
+            name: aihub-env
+        image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/novo-aihub:d49174c4eda80a019e7179498949c422383df7a8
+        imagePullPolicy: Always
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: 3080
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 1
+        name: aihub
+        ports:
+        - containerPort: 3080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: 3080
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            cpu: '1'
+            memory: 2Gi
+          requests:
+            cpu: 250m
+            memory: 512Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /app/librechat.yaml
+          name: librechat-config
+          subPath: librechat.yaml
+        - mountPath: /app/client/public/images
+          name: images
+        - mountPath: /app/uploads
+          name: uploads
+        - mountPath: /app/logs
+          name: logs
+      dnsPolicy: ClusterFirst
+      nodeSelector:
+        eks.amazonaws.com/nodegroup: managed-ng-ai-hub3
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext:
+        fsGroup: 2000
+        runAsNonRoot: true
+        runAsUser: 1000
+      terminationGracePeriodSeconds: 30
+      tolerations:
+      - effect: NoSchedule
+        key: dedicated
+        operator: Equal
+        value: ai-hub
+      volumes:
+      - configMap:
+          defaultMode: 420
+          name: aihub-librechat
+        name: librechat-config
+      - name: images
+        persistentVolumeClaim:
+          claimName: aihub-images
+      - name: uploads
+        persistentVolumeClaim:
+          claimName: aihub-uploads
+      - emptyDir: {}
+        name: logs

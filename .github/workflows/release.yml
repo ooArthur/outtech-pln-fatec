@@ -1,0 +1,234 @@
+name: release
+
+# Publica a imagem do chat quando uma tag vX.Y.Z é criada NESTE repositório:
+#   1. confere que a tag aponta para um commit da main;
+#   2. roda o mesmo CI do build.yml (menos a imagem dele);
+#   3. constrói a imagem UMA vez e publica no GHCR, que é a fonte;
+#   4. para cada cliente habilitado em .github/clients.yml, num job do GitHub Environment do
+#      cliente, copia o MESMO digest para o ECR dele com uma role que só faz push.
+#
+# Não faz deploy: cada cliente atualiza o próprio ambiente apontando para o digest.
+# Não constrói nem publica o painel, que tem repositório e pipeline próprios.
+# Como adicionar um cliente: README.md, seção "Publicar para um cliente".
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guarda:
+    name: Tag na main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: O commit da tag está na main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::A tag $GITHUB_REF_NAME aponta para $GITHUB_SHA, que não está na main."
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: guarda
+    uses: ./.github/workflows/build.yml
+    with:
+      skip_image: true
+
+  imagem:
+    name: Imagem no GHCR
+    needs: ci
+    # Sempre runner hospedado e efêmero: nunca o mesmo runner (self-hosted) dos PRs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.nome.outputs.image }}
+      version: ${{ steps.nome.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: nome
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        name: Build e push (sem cache, sem build-arg)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          tags: |
+            ${{ steps.nome.outputs.image }}:${{ steps.nome.outputs.version }}
+            ${{ steps.nome.outputs.image }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.nome.outputs.version }}
+      - name: Conferir a imagem publicada
+        env:
+          REF: ${{ steps.nome.outputs.image }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker pull "$REF"
+          .github/scripts/conferir-imagem.sh "$REF"
+      # Atestado em repositório privado exige GitHub Enterprise Cloud; ligue com a
+      # variável de repositório ATTEST_PROVENANCE=true onde o plano permitir.
+      - name: Proveniência (atestado no GitHub, não muda o digest)
+        if: vars.ATTEST_PROVENANCE == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.nome.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+      - name: Resumo
+        env:
+          IMAGE: ${{ steps.nome.outputs.image }}
+          VERSION: ${{ steps.nome.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Chat $VERSION"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| imagem | \`$IMAGE:$VERSION\` |"
+            echo "| digest | \`$DIGEST\` |"
+            echo "| commit | \`$GITHUB_SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  clientes:
+    name: Clientes habilitados
+    needs: imagem
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lista: ${{ steps.ler.outputs.lista }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/clients.yml
+          sparse-checkout-cone-mode: false
+      - id: ler
+        run: |
+          command -v yq >/dev/null || { echo "::error::yq não está no runner"; exit 1; }
+          # Nome de Environment: minúsculas, dígitos e hífen (vai para `environment:` e para logs).
+          invalidos=$(yq '.clients[].name' .github/clients.yml | grep -vE '^[a-z0-9][a-z0-9-]{0,62}$' || true)
+          if [ -n "$invalidos" ]; then
+            echo "::error::Nome de cliente inválido em .github/clients.yml: $invalidos"
+            exit 1
+          fi
+          lista=$(yq -o=json -I=0 '[.clients[] | select(.enabled == true) | .name]' .github/clients.yml)
+          echo "lista=$lista" >> "$GITHUB_OUTPUT"
+          echo "Clientes habilitados: $lista"
+
+  publicar:
+    name: ECR (${{ matrix.cliente }})
+    needs: [imagem, clientes]
+    if: needs.clientes.outputs.lista != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cliente: ${{ fromJSON(needs.clientes.outputs.lista) }}
+    # Variáveis, secrets e regras de proteção vêm do Environment de mesmo nome
+    # (Settings → Environments; o README diz quais e como restringir às tags v*).
+    environment: ${{ matrix.cliente }}
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      # Conta e role são secrets do Environment: secrets saem mascarados no log, vars não.
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      CLIENTE: ${{ matrix.cliente }}
+      IMAGE: ${{ needs.imagem.outputs.image }}
+      VERSION: ${{ needs.imagem.outputs.version }}
+      DIGEST: ${{ needs.imagem.outputs.digest }}
+    steps:
+      - name: Variáveis do Environment
+        run: |
+          faltando=()
+          for v in AWS_ACCOUNT_ID AWS_REGION AWS_ROLE_ARN ECR_REPOSITORY; do
+            [ -n "${!v}" ] || faltando+=("$v")
+          done
+          if [ ${#faltando[@]} -gt 0 ]; then
+            echo "::error::Environment $CLIENTE sem: ${faltando[*]}"
+            exit 1
+          fi
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::AWS_ACCOUNT_ID inválido"; exit 1; }
+          [[ "$AWS_ROLE_ARN" == "arn:aws:iam::${AWS_ACCOUNT_ID}:role/"* ]] \
+            || { echo "::error::AWS_ROLE_ARN não é uma role da conta AWS_ACCOUNT_ID"; exit 1; }
+          [[ "$ECR_REPOSITORY" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || { echo "::error::ECR_REPOSITORY inválido"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest da imagem ausente"; exit 1; }
+      - name: Credenciais da conta do cliente (OIDC, role só de push)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ secrets.AWS_ACCOUNT_ID }}
+          role-session-name: release-chat-${{ github.run_id }}
+          mask-aws-account-id: true
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
+        with:
+          mask-password: 'true'
+      - name: Copiar o digest do GHCR para o ECR
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+          printf '%s' "$GHCR_TOKEN" | skopeo login ghcr.io --username "$GHCR_USER" --password-stdin
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | skopeo login "$REGISTRY" --username AWS --password-stdin
+          # --preserve-digests: falha em vez de converter o manifesto. O ECR do cliente recebe
+          # exatamente o digest que foi testado e publicado no GHCR.
+          skopeo copy --all --preserve-digests \
+            "docker://$IMAGE@$DIGEST" "docker://$REGISTRY/$ECR_REPOSITORY:$VERSION"
+      - name: Conferir o digest no ECR
+        run: |
+          set -euo pipefail
+          tags=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageDigest="$DIGEST" --query 'imageDetails[0].imageTags' --output text)
+          echo "tags no ECR para $DIGEST: $tags"
+          tr -s '[:space:]' '\n' <<< "$tags" | grep -qxF -- "$VERSION" \
+            || { echo "::error::$VERSION não ficou no digest $DIGEST"; exit 1; }
+          {
+            echo "### $CLIENTE"
+            echo ""
+            echo "\`$ECR_REPOSITORY:$VERSION\` → \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,262 @@
+{
+  "containerDefinitions": [
+    {
+      "name": "mongo",
+      "image": "public.ecr.aws/docker/library/mongo:7",
+      "cpu": 0,
+      "portMappings": [
+        {
+          "containerPort": 27017,
+          "hostPort": 27017,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "environment": [
+        {
+          "name": "MONGO_INITDB_DATABASE",
+          "value": "LibreChat"
+        }
+      ],
+      "mountPoints": [
+        {
+          "sourceVolume": "mongo-data",
+          "containerPath": "/data/db",
+          "readOnly": false
+        }
+      ],
+      "volumesFrom": [],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/app-shared-librechat",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "mongo"
+        }
+      },
+      "systemControls": []
+    },
+    {
+      "name": "librechat",
+      "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/app-shared-librechat:latest",
+      "cpu": 0,
+      "portMappings": [
+        {
+          "containerPort": 3080,
+          "hostPort": 3080,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "environment": [
+        {
+          "name": "OPENID_SCOPE",
+          "value": "openid profile email"
+        },
+        {
+          "name": "REFRESH_TOKEN_EXPIRY",
+          "value": "604800000"
+        },
+        {
+          "name": "PLUGIN_MODELS_USE_AZURE",
+          "value": "true"
+        },
+        {
+          "name": "MONGO_URI",
+          "value": "mongodb://localhost:27017/LibreChat"
+        },
+        {
+          "name": "ALLOWED_REGISTRATION_DOMAINS",
+          "value": "example.com"
+        },
+        {
+          "name": "HOST",
+          "value": "0.0.0.0"
+        },
+        {
+          "name": "BEDROCK_AWS_DEFAULT_REGION",
+          "value": "us-east-1"
+        },
+        {
+          "name": "ALLOW_REGISTRATION",
+          "value": "true"
+        },
+        {
+          "name": "SESSION_EXPIRY",
+          "value": "900000"
+        },
+        {
+          "name": "ALLOW_SOCIAL_LOGIN",
+          "value": "true"
+        },
+        {
+          "name": "ALLOW_SOCIAL_REGISTRATION",
+          "value": "true"
+        },
+        {
+          "name": "OPENID_ISSUER",
+          "value": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+        },
+        {
+          "name": "DALLE3_AZURE_API_VERSION",
+          "value": "2024-08-01-preview"
+        },
+        {
+          "name": "DOMAIN_CLIENT",
+          "value": "https://novo-aihub.example.com"
+        },
+        {
+          "name": "ALLOW_EMAIL_LOGIN",
+          "value": "true"
+        },
+        {
+          "name": "PORT",
+          "value": "3080"
+        },
+        {
+          "name": "SEARCH",
+          "value": "false"
+        },
+        {
+          "name": "CUSTOM_FOOTER",
+          "value": "AIHub \u00b7 uso interno"
+        },
+        {
+          "name": "ENDPOINTS",
+          "value": "bedrock,azureOpenAI,google"
+        },
+        {
+          "name": "DALLE3_BASEURL",
+          "value": "https://exemplo-recurso.openai.azure.com/openai/deployments/gpt-image-1-mini/"
+        },
+        {
+          "name": "DOMAIN_SERVER",
+          "value": "https://novo-aihub.example.com"
+        },
+        {
+          "name": "OPENID_BUTTON_LABEL",
+          "value": "Entrar com Microsoft"
+        },
+        {
+          "name": "APP_TITLE",
+          "value": "AIHub"
+        },
+        {
+          "name": "OPENID_IMAGE_URL",
+          "value": "/assets/microsoft.svg"
+        },
+        {
+          "name": "FILE_UPLOAD_PATH",
+          "value": "/app/uploads"
+        },
+        {
+          "name": "NODE_ENV",
+          "value": "production"
+        },
+        {
+          "name": "OPENID_CALLBACK_URL",
+          "value": "/oauth/openid/callback"
+        }
+      ],
+      "mountPoints": [
+        {
+          "sourceVolume": "uploads",
+          "containerPath": "/app/uploads",
+          "readOnly": false
+        }
+      ],
+      "volumesFrom": [],
+      "secrets": [
+        {
+          "name": "JWT_SECRET",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/jwt-secret"
+        },
+        {
+          "name": "JWT_REFRESH_SECRET",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/jwt-refresh-secret"
+        },
+        {
+          "name": "CREDS_KEY",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/creds-key"
+        },
+        {
+          "name": "CREDS_IV",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/creds-iv"
+        },
+        {
+          "name": "OPENID_CLIENT_ID",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/openid-client-id"
+        },
+        {
+          "name": "OPENID_CLIENT_SECRET",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/openid-client-secret"
+        },
+        {
+          "name": "OPENID_SESSION_SECRET",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/openid-session-secret"
+        },
+        {
+          "name": "AZURE_API_KEY",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/azure-openai-api-key"
+        },
+        {
+          "name": "GOOGLE_KEY",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/google-api-key"
+        },
+        {
+          "name": "DALLE3_API_KEY",
+          "valueFrom": "arn:aws:ssm:us-east-1:111122223333:parameter/app-shared/librechat/azure-openai-api-key"
+        }
+      ],
+      "dependsOn": [
+        {
+          "containerName": "mongo",
+          "condition": "START"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/app-shared-librechat",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "librechat"
+        }
+      },
+      "systemControls": []
+    }
+  ],
+  "family": "app-shared-librechat",
+  "taskRoleArn": "arn:aws:iam::123456789012:role/app-shared-librechat-task-role",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/app-shared-librechat-ecs-execution",
+  "networkMode": "awsvpc",
+  "volumes": [
+    {
+      "name": "mongo-data",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-0123456789abcdef0",
+        "rootDirectory": "/",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "fsap-0123456789abcdef0",
+          "iam": "ENABLED"
+        }
+      }
+    },
+    {
+      "name": "uploads",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-0123456789abcdef0",
+        "rootDirectory": "/",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "fsap-0123456789abcdef1",
+          "iam": "ENABLED"
+        }
+      }
+    }
+  ],
+  "placementConstraints": [],
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024"
+}

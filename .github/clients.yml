@@ -1,0 +1,19 @@
+# Clientes que recebem cada versão do CHAT publicada por este repositório (release.yml).
+# O painel tem a própria lista, no repositório dele: o ECR do chat e o do painel são
+# repositórios diferentes em cada cliente.
+#
+# Cada `name` é um GitHub Environment deste repositório (Settings → Environments) com:
+#   secrets    AWS_ACCOUNT_ID, AWS_ROLE_ARN (role só de push)
+#   variáveis  AWS_REGION, ECR_REPOSITORY
+#   regras     Deployment branches and tags: só tags v*; revisores, se o plano permitir
+# Conta, região, role e repositório ficam no Environment, nunca neste arquivo.
+#
+# enabled: false → a versão não vai para o cliente (o job nem é criado). Ligue só depois de
+# configurar o Environment e a role (README.md, "Publicar para um cliente").
+# Nome: minúsculas, dígitos e hífen.
+
+clients:
+  - name: client-a
+    enabled: false
+  - name: client-b
+    enabled: false

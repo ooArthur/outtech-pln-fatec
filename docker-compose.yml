@@ -1,0 +1,115 @@
+services:
+  api:
+    container_name: aihub
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-3080}:${PORT:-3080}"
+    depends_on:
+      - mongodb
+      - rag_api
+    restart: always
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - HOST=0.0.0.0
+      - APP_TITLE=OutTech Chat
+      # M3: MongoDB auth enabled. Credentials come from .env (MONGO_INITDB_ROOT_USERNAME/
+      # MONGO_INITDB_ROOT_PASSWORD). Use a URL-safe password (avoid @ : / ? # or URL-encode it).
+      - MONGO_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME:?MONGO_INITDB_ROOT_USERNAME must be set}:${MONGO_INITDB_ROOT_PASSWORD:?MONGO_INITDB_ROOT_PASSWORD must be set}@mongodb:27017/AIHub?authSource=admin
+      - MEILI_HOST=http://meilisearch:7700
+      - RAG_PORT=${RAG_PORT:-8000}
+      - RAG_API_URL=http://rag_api:${RAG_PORT:-8000}
+      - PROXY=${PROXY:-}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - NO_PROXY=${NO_PROXY:-localhost,127.0.0.1,::1},${no_proxy:-},mongodb,chat-mongodb,meilisearch,chat-meilisearch,rag_api,vectordb,host.docker.internal
+      - http_proxy=${http_proxy:-}
+      - https_proxy=${https_proxy:-}
+      - no_proxy=${no_proxy:-localhost,127.0.0.1,::1},${NO_PROXY:-},mongodb,chat-mongodb,meilisearch,chat-meilisearch,rag_api,vectordb,host.docker.internal
+    volumes:
+      - type: bind
+        source: ./.env
+        target: /app/.env
+      - ./images:/app/client/public/images
+      - ./uploads:/app/uploads
+      - ./logs:/app/logs
+      - ./skill:/app/skill
+    networks:
+      - app-net
+
+  mongodb:
+    container_name: app-mongodb
+    image: mongo:8.0.20
+    restart: always
+    # M3: authentication enabled. Setting MONGO_INITDB_ROOT_* makes the mongo image start
+    # with --auth automatically (no more `mongod --noauth`). Operator MUST set both vars in
+    # .env — compose fails fast if unset. NOTE: the root user is created ONLY on a FRESH data
+    # volume. To enable auth on an existing app-mongo-data volume, create the user manually
+    # (mongosh admin: db.createUser(...)) or recreate the volume.
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?MONGO_INITDB_ROOT_USERNAME must be set}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?MONGO_INITDB_ROOT_PASSWORD must be set}
+    volumes:
+      - app-mongo-data:/data/db
+    networks:
+      - app-net
+
+  meilisearch:
+    container_name: app-meilisearch
+    image: getmeili/meilisearch:v1.35.1
+    restart: always
+    environment:
+      - MEILI_HOST=http://meilisearch:7700
+      - MEILI_NO_ANALYTICS=true
+      - MEILI_MASTER_KEY=${MEILI_MASTER_KEY}
+    volumes:
+      - app-meili-data:/meili_data
+    networks:
+      - app-net
+
+  vectordb:
+    container_name: app-vectordb
+    image: pgvector/pgvector:0.8.0-pg15-trixie
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aihub}
+      POSTGRES_USER: ${POSTGRES_USER:-aqua}
+      # M4: no weak default — operator MUST set POSTGRES_PASSWORD in .env (compose fails fast
+      # if unset). The rag_api service reads the same POSTGRES_PASSWORD via env_file: .env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - app-pgdata:/var/lib/postgresql/data
+    networks:
+      - app-net
+
+  rag_api:
+    container_name: app-rag
+    # L7: mutable :latest tag — pin to a specific version or @sha256 digest for reproducible,
+    # tamper-evident deploys (no stable semver tag is published upstream for this variant).
+    image: registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite:latest
+    restart: always
+    environment:
+      - DB_HOST=vectordb
+      - RAG_PORT=${RAG_PORT:-8000}
+      # Same defaults as the vectordb service. Without them, when .env leaves
+      # POSTGRES_DB/POSTGRES_USER unset (as .env.example does), the RAG API falls
+      # back to its own defaults (mydatabase/myuser) and cannot connect.
+      - POSTGRES_DB=${POSTGRES_DB:-aihub}
+      - POSTGRES_USER=${POSTGRES_USER:-aqua}
+    depends_on:
+      - vectordb
+    env_file:
+      - .env
+    networks:
+      - app-net
+
+volumes:
+  app-mongo-data:
+  app-meili-data:
+  app-pgdata:
+
+networks:
+  app-net:
+    driver: bridge

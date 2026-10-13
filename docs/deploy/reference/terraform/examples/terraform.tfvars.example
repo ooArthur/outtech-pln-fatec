@@ -1,0 +1,50 @@
+# =============================================================================
+# AiHub — Exemplo de terraform.tfvars
+# Copie para ../terraform.tfvars e ajuste para o seu ambiente.
+# =============================================================================
+
+# Tier define orquestração, tamanhos, réplicas e Multi-AZ:
+#   X => 0-50 users  (ECS Fargate, single-AZ)
+#   Y => 50-100 users (ECS Fargate, Multi-AZ no PG)
+#   Z => 100-300 users (EKS, Multi-AZ + WAF)
+tier = "X"
+
+# Conta AWS do cliente (12 dígitos). Vira allowed_account_ids no provider:
+# um apply com o AWS_PROFILE de outra conta falha antes de criar qualquer coisa.
+account_id = "111122223333"
+
+project     = "aihub"
+environment = "prod"
+region      = "us-east-1"
+
+# Domínio base. Hostnames: aihub.<domain> e aihub-admin.<domain>.
+domain = "example.com.br"
+
+# Imagens das aplicações (ECR).
+chat_image  = "123456789012.dkr.ecr.us-east-1.amazonaws.com/aihub-chat:latest"
+admin_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/aihub-admin:latest"
+# rag_image / meilisearch_image têm defaults sensatos — sobrescreva se necessário.
+
+# TLS: forneça a zona Route53 (IaC emite o cert via DNS validation e cria os
+# registros A/ALIAS) OU passe um cert ACM já existente.
+route53_zone_id = "Z0123456789ABCDEFGHIJ"
+# acm_certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/xxxxxxxx"
+
+# Rede
+vpc_cidr = "10.42.0.0/16"
+
+# Features
+enable_rag                 = true
+enable_waf                 = false # Z liga por default; aqui força em X/Y se quiser
+enable_deletion_protection = true
+backup_retention_days      = 14
+
+# Chaves de provedores de modelo (deixe vazio p/ preencher depois no Secrets Manager).
+# openai_api_key     = "sk-..."
+# litellm_master_key = "sk-litellm-..."
+# litellm_base_url   = "https://aihub-gateway.example.com.br/v1"
+
+tags = {
+  Owner   = "plataforma-ia"
+  Product = "AiHub"
+}

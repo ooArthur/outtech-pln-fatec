@@ -1,0 +1,74 @@
+# Deployment do painel admin AiHub. Imagem atualizada pelo CI via `kubectl set image`.
+# Secrets via secretKeyRef (aihub-admin-env).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: aihub-admin
+  name: aihub-admin
+  namespace: aihub
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: aihub-admin
+  # Recreate: cluster sem CPU livre p/ RollingUpdate de 2 pods (mesmo fix do LiteLLM)
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: aihub-admin
+    spec:
+      containers:
+      - env:
+        - name: NODE_ENV
+          value: production
+        - name: PORT
+          value: '3000'
+        - name: NODE_TLS_REJECT_UNAUTHORIZED
+          value: '0'
+        - name: VITE_API_BASE_URL
+          value: https://aihub.example.com
+        - name: API_SERVER_URL
+          value: https://aihub.example.com
+        - name: ADMIN_PANEL_URL
+          value: https://aihub-admin.example.com
+        - name: IMAGE_GEN_OAI_BASEURL
+          value: http://litellm-aihub.aihub.svc.cluster.local:4000
+        - name: IMAGE_GEN_OAI_MODEL
+          value: nano-banana-flash
+        - name: SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: SESSION_SECRET
+              name: aihub-admin-env
+        - name: CHAT_PUBLIC_URL
+          value: https://aihub.example.com
+        - name: IMAGE_GEN_OAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: IMAGE_GEN_OAI_API_KEY
+              name: aihub-admin-env
+        image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/novo-aihub-admin:37123c7e19a65202fbbf261995f167449d85e537
+        imagePullPolicy: Always
+        name: aihub-admin
+        ports:
+        - containerPort: 3000
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 192Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30

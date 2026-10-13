@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # As actions dos workflows estão fixadas por SHA; o Dependabot propõe a atualização
+  # (SHA novo + comentário de versão) num PR por semana.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

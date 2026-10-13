@@ -1,0 +1,115 @@
+# Whisper local (STT) — task 3GMCJKYP.
+# Serviço de transcrição self-hosted, OpenAI-compatível (/v1/audio/transcriptions),
+# usando faster-whisper (CTranslate2, CPU/int8). Custo ZERO por uso e o áudio NÃO
+# sai do cluster (privacidade — requisito de segurança). O STT do LibreChat aponta
+# direto pra cá (bypassa o LiteLLM: sem custo a rastrear, sem downtime do gateway).
+#
+# Placement: nós do nodegroup managed-ng-ai-hub3 (taint dedicated=ai-hub:NoSchedule),
+# que têm CPU sobrando — evita a contenção dos nós gerais (incidente 2026-07-20).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: whisper-model-cache
+  namespace: aihub
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: gp3
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whisper-stt
+  namespace: aihub
+  labels:
+    app: whisper-stt
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # PVC RWO — não pode ter 2 pods montando ao mesmo tempo
+  selector:
+    matchLabels:
+      app: whisper-stt
+  template:
+    metadata:
+      labels:
+        app: whisper-stt
+    spec:
+      # roda nos nós dedicados do AiHub (CPU livre), tolerando o taint
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: ai-hub
+          effect: NoSchedule
+      nodeSelector:
+        eks.amazonaws.com/nodegroup: managed-ng-ai-hub3
+      containers:
+        - name: whisper
+          image: docker.io/fedirz/faster-whisper-server:0.5.0-cpu
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            # modelo base (leve). Trocar por Systran/faster-whisper-small p/ melhor pt-BR.
+            - name: WHISPER__MODEL
+              value: Systran/faster-whisper-base
+            - name: WHISPER__INFERENCE_DEVICE
+              value: cpu
+            - name: WHISPER__COMPUTE_TYPE
+              value: int8
+            # mantém o modelo carregado; descarrega após 5min ocioso p/ liberar RAM
+            - name: WHISPER__TTL
+              value: "300"
+            - name: HF_HOME
+              value: /models
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          volumeMounts:
+            - name: model-cache
+              mountPath: /models
+          # o modelo baixa da HuggingFace no 1º uso; startupProbe generoso p/ isso
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 60 # até ~10min p/ subir + baixar modelo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: whisper-model-cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: whisper-stt
+  namespace: aihub
+  labels:
+    app: whisper-stt
+spec:
+  selector:
+    app: whisper-stt
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000

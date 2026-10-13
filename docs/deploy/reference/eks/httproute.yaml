@@ -1,0 +1,35 @@
+# HTTPRoute do AiHub (app) — Gateway API (Envoy).
+# TLS é terminado no NLB (o DNS de aihub é DNS-only, sem proxy Cloudflare);
+# o listener https do aihub-gateway (shared-services) é protocol: HTTP, então o
+# Envoy recebe HTTP. O filtro RequestHeaderModifier força X-Forwarded-Proto=https
+# ao backend — SEM ISSO o express-session descarta o cookie Secure e o SSO falha
+# com "Unable to verify authorization request state".
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: aihub-route
+  namespace: aihub
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: aihub-gateway
+      namespace: shared-services
+      sectionName: https
+  hostnames:
+    - aihub.example.com
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: aihub
+          port: 80
+          weight: 1

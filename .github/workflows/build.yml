@@ -1,0 +1,247 @@
+name: build
+
+# CI do chat: lint, tipos, testes (com a régua "nada novo falhando em relação à base") e
+# build da imagem, SEM publicar nada. Roda em PR para a main, em push na main, à mão, e
+# chamado pelo release.yml (que pula a imagem daqui porque constrói a dele).
+#
+# Não faz deploy, não usa credencial de nuvem e não fala com o pipeline do painel.
+#
+# Runner: `vars.CI_RUNNER` (variável do repositório) troca o runner dos jobs pesados;
+# sem ela, ubuntu-latest. Em repositório privado o runner padrão tem 2 vCPUs e 7 GB.
+# Use só runner HOSPEDADO pelo GitHub (os "larger runners" são efêmeros): este workflow
+# roda código de PR, e um runner self-hosted persistente ficaria exposto a ele.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip_image:
+        description: Pular o build e a conferência da imagem
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24.16.0'
+  NODE_OPTIONS: '--max-old-space-size=6144'
+
+jobs:
+  packages:
+    name: Pacotes
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-dist
+          path: |
+            packages/data-provider/dist
+            packages/data-schemas/dist
+            packages/api/dist
+            packages/client/dist
+          if-no-files-found: error
+          retention-days: 2
+
+  lint:
+    name: Lint (arquivos alterados)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: ESLint nos arquivos alterados
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # O repositório inteiro herda avisos do upstream; o CI cobra o que o PR mexe.
+          mapfile -t arquivos < <(git diff --name-only --diff-filter=ACMRT "$BASE_SHA" HEAD \
+            | grep -E '^(api|client|packages|config)/.*\.(js|jsx|ts|tsx|mjs|cjs)$' || true)
+          if [ ${#arquivos[@]} -eq 0 ]; then
+            echo "Nenhum arquivo JS/TS alterado."
+            exit 0
+          fi
+          printf '%s\n' "${arquivos[@]}"
+          npx eslint --no-error-on-unmatched-pattern "${arquivos[@]}"
+
+  typecheck:
+    name: Tipos
+    needs: packages
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-dist
+          path: packages
+      - name: Erros de tipo (zero em todos os alvos)
+        run: |
+          # Os limites de .github/tsc-limites.json estão em zero desde a v0.8.7: qualquer
+          # erro de tipo, em código ou em teste, bloqueia. Não suba o número para passar.
+          falhou=0
+          for alvo in packages/data-provider packages/data-schemas packages/api packages/client client; do
+            limite=$(jq -er --arg a "$alvo" '.[$a]' .github/tsc-limites.json)
+            rc=0
+            if [ "$alvo" = client ]; then
+              (cd client && npx tsc --noEmit) > tsc.log 2>&1 || rc=$?
+            else
+              npx tsc --noEmit -p "$alvo/tsconfig.json" > tsc.log 2>&1 || rc=$?
+            fi
+            total=$(grep -c 'error TS' tsc.log || true)
+            echo "$alvo: $total erros de tipo (limite $limite)"
+            if [ "$rc" -ne 0 ] && [ "$total" -eq 0 ]; then
+              tail -20 tsc.log
+              echo "::error title=Tipos ($alvo)::o tsc saiu com $rc sem listar erro de tipo"
+              falhou=1
+            elif [ "$total" -gt "$limite" ]; then
+              grep 'error TS' tsc.log | head -50
+              echo "::error title=Tipos ($alvo)::$total erros, acima do limite de $limite"
+              falhou=1
+            elif [ "$total" -lt "$limite" ]; then
+              echo "::notice title=Tipos ($alvo)::$total erros, abaixo do limite de $limite; baixe .github/tsc-limites.json"
+            fi
+          done
+          exit "$falhou"
+
+  tenancy:
+    name: Isolamento entre empresas e empresa única
+    needs: packages
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-dist
+          path: packages
+      # Estas suítes não têm falha conhecida: qualquer vermelho bloqueia.
+      - name: Resolução de empresa e grupos
+        working-directory: packages/api
+        run: npx jest --ci --coverage=false src/admin/groups.spec.ts src/tenant/resolve.spec.ts
+      - name: Rotas de empresa única e OAuth sem sessão
+        working-directory: api
+        run: >-
+          npx jest --ci
+          server/middleware/ensureOAuthMessageStore.spec.js
+          server/routes/__tests__/oauth.failureWithoutSession.spec.js
+          server/routes/admin/__tests__/governedModels.singleTenant.test.js
+          server/routes/admin/auth.failureWithoutSession.test.js
+
+  tests:
+    name: Testes (${{ matrix.suite }})
+    needs: packages
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      # Menos heap por processo: com 2 workers + o principal, 6 GB cada não cabe num
+      # runner de 7 GB. Os workers ainda são reciclados (--workerIdleMemoryLimit).
+      NODE_OPTIONS: '--max-old-space-size=3072'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [packages-api, data-provider, data-schemas, config, api, client]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-dist
+          path: packages
+      - name: Preparar api/ (mesmo que o upstream)
+        if: matrix.suite == 'api'
+        run: |
+          mkdir -p api/data
+          echo '{}' > api/data/auth.json
+          cp api/test/.env.test.example api/test/.env.test
+      - name: Rodar a suíte
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          saida="$GITHUB_WORKSPACE/jest-$SUITE.json"
+          # --testTimeout 30 s: o runner de 2 vCPUs estoura os 15 s de alguns testes por carga.
+          comum=(--ci --coverage=false --maxWorkers=2 --workerIdleMemoryLimit=1536MB --testTimeout=30000
+            --json --outputFile="$saida")
+          case "$SUITE" in
+            packages-api)
+              (cd packages/api && npx jest "${comum[@]}" \
+                --testPathIgnorePatterns='\.*integration\.|\.*helper\.|__tests__/helpers/|\.*manual\.spec\.') ;;
+            data-provider) (cd packages/data-provider && npx jest "${comum[@]}") ;;
+            data-schemas) (cd packages/data-schemas && npx jest "${comum[@]}") ;;
+            config)
+              # Mesmo alvo do `npm run test:config` do upstream (v0.8.7+): todo config/__tests__.
+              npx jest --config config/jest.config.js "${comum[@]}" ;;
+            api) (cd api && npx jest "${comum[@]}") ;;
+            client) (cd client && NODE_ENV=development npx jest "${comum[@]}") ;;
+            *) echo "suíte desconhecida: $SUITE"; exit 2 ;;
+          esac || true
+          # O resultado vale pelo que falhou, comparado com a lista de falhas conhecidas.
+          node .github/scripts/falhas-conhecidas.mjs "$SUITE" "$saida"
+
+  image:
+    name: Imagem (build e conferência, sem push)
+    if: ${{ !inputs.skip_image }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # Diretório como contexto: é o que faz o .dockerignore valer.
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          provenance: false
+          sbom: false
+          tags: aihub-chat:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Conferir a imagem
+        run: .github/scripts/conferir-imagem.sh aihub-chat:ci

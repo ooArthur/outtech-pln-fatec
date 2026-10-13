@@ -1,0 +1,167 @@
+# SearXNG — metasearch self-hosted para a busca web do AiHub (task 3GMWJH6M).
+# Provider de busca CUSTO ZERO por query: agrega Google/Bing/DuckDuckGo e devolve
+# resultados em JSON. Consumido pelo LibreChat via ${SEARXNG_INSTANCE_URL}
+# (ver deploy/eks/librechat-config.yaml, bloco webSearch).
+#
+# Exposição: ClusterIP apenas — NÃO vai para o Gateway/Internet. Só o pod do chat
+# (aihub namespace) fala com ele em http://searxng.aihub:8080.
+#
+# Pré-requisito (secret NÃO versionado, padrão do repo — ver README):
+#   kubectl -n aihub create secret generic searxng-secret \
+#     --from-literal=SEARXNG_SECRET=$(openssl rand -hex 32)
+#
+# Pontos críticos da config (settings.yml):
+#   - search.formats inclui "json"  → sem isso o LibreChat recebe 403.
+#   - server.method: "GET"          → o LibreChat busca via GET /search?format=json;
+#                                      o default do SearXNG é POST e rejeitaria o GET.
+#   - server.limiter: false         → o limiter (anti-bot) bloquearia as chamadas do app.
+#   - secret_key = placeholder "ultrasecretkey", substituído em runtime pelo
+#     initContainer a partir do Secret searxng-secret (mantém segredo fora do git).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-settings
+  namespace: aihub
+  labels:
+    app: searxng
+data:
+  settings.yml: |
+    use_default_settings: true
+    general:
+      instance_name: "AiHub Search"
+      donation_url: false
+      contact_url: false
+      enable_metrics: false
+    server:
+      # Substituído em runtime pelo initContainer (Secret searxng-secret).
+      secret_key: "ultrasecretkey"
+      limiter: false
+      public_instance: false
+      image_proxy: false
+      method: "GET"
+    search:
+      safe_search: 1
+      autocomplete: ""
+      default_lang: "auto"
+      formats:
+        - html
+        - json
+    ui:
+      static_use_hash: true
+    # Motores usados pelo LibreChat (engines: google,bing,duckduckgo). Mantidos
+    # habilitados via use_default_settings; nenhum override necessário aqui.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: aihub
+  labels:
+    app: searxng
+    env: prod
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: searxng
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: searxng
+        env: prod
+    spec:
+      initContainers:
+      # Copia o settings.yml (ConfigMap read-only) para um emptyDir gravável e
+      # injeta o secret_key real a partir do Secret searxng-secret.
+      - name: init-settings
+        image: busybox:1.36
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            set -eu
+            cp /config-ro/settings.yml /etc/searxng/settings.yml
+            sed -i "s|ultrasecretkey|${SEARXNG_SECRET}|g" /etc/searxng/settings.yml
+        env:
+        - name: SEARXNG_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: searxng-secret
+              key: SEARXNG_SECRET
+        volumeMounts:
+        - name: config-ro
+          mountPath: /config-ro
+        - name: settings
+          mountPath: /etc/searxng
+      containers:
+      - name: searxng
+        image: searxng/searxng:latest
+        env:
+        - name: SEARXNG_BASE_URL
+          value: http://searxng.aihub:8080/
+        - name: SEARXNG_PORT
+          value: "8080"
+        - name: INSTANCE_NAME
+          value: aihub-search
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: settings
+          mountPath: /etc/searxng
+      # Agenda no mesmo nodegroup dedicado do chat (taint dedicated=ai-hub).
+      nodeSelector:
+        eks.amazonaws.com/nodegroup: managed-ng-ai-hub3
+      tolerations:
+      - effect: NoSchedule
+        key: dedicated
+        operator: Equal
+        value: ai-hub
+      volumes:
+      - name: config-ro
+        configMap:
+          name: searxng-settings
+      - name: settings
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: aihub
+  labels:
+    app: searxng
+spec:
+  type: ClusterIP
+  selector:
+    app: searxng
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP

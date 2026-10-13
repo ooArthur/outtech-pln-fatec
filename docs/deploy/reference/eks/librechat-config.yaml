@@ -1,0 +1,134 @@
+# librechat.yaml do AiHub no EKS — modelos via LiteLLM do cluster (OpenAI-compatível).
+# LiteLLM: http://litellm-aihub.aihub:4000 — auth com ${LITELLM_MASTER_KEY} (secret aihub-env).
+# Montado em /app/librechat.yaml via subPath. CI (set image) não mexe em volumes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aihub-librechat
+  namespace: aihub
+data:
+  librechat.yaml: |
+    version: 1.2.8
+    cache: true
+
+    interface:
+      modelSelect: true
+      parameters: true
+      sidePanel: true
+      presets: true
+      webSearch: true
+
+    # Entrada por voz / STT (task 3GMCJKYP). Whisper LOCAL self-hosted no cluster
+    # (faster-whisper, serviço whisper-stt — ver deploy/eks/whisper-stt.yaml).
+    # Custo ZERO por uso e o áudio NÃO sai do cluster (privacidade). Aponta DIRETO
+    # pro serviço (bypassa o LiteLLM: sem custo a rastrear, sem downtime do gateway).
+    # ⚠️ O `url` é o ENDPOINT COMPLETO — o STTService usa o valor cru, sem anexar
+    # /audio/transcriptions. apiKey é dummy (o serviço local não exige auth, mas o
+    # schema exige a chave como string).
+    # Escopo: só STT (fala → caixa de texto), sem TTS/modo conversa. Idioma pt fixo.
+    speech:
+      stt:
+        openai:
+          url: "http://whisper-stt.aihub:8000/v1/audio/transcriptions"
+          apiKey: "local-no-auth"
+          model: Systran/faster-whisper-base
+      speechTab:
+        speechToText:
+          engineSTT: openai
+          languageSTT: pt
+          autoTranscribeAudio: true
+          autoSendText: -1 # -1 = não auto-envia; usuário revisa e envia manualmente
+
+    # Busca web externa (task 3GMWJH6M) — SearXNG self-hosted, CUSTO ZERO por query.
+    # SearXNG é metasearch (agrega Google/Bing/DuckDuckGo) e roda no cluster; ver
+    # deploy/eks/searxng.yaml. O LibreChat também exige um "scraper" só para o gate
+    # da UI liberar o toggle de busca — aqui usamos Firecrawl com key/URL DUMMY
+    # apontando para um endpoint interno inexistente: o scrape falha graciosamente
+    # e sobram os snippets do SearXNG (setup "Tier A" — título+URL+snippet, sem o
+    # corpo completo das páginas). Nada sai do cluster (não vaza URL pesquisada a
+    # terceiros). Reranker desligado (sem key paga).
+    #
+    # ⚠️ TODOS os valores vêm por ENV no formato ${VAR} — é obrigatório: o backend
+    # só resolve URL via env var (extractVariableName), e por ser env-provided o
+    # preflight de SSRF é pulado, o que permite hostnames internos. URL literal
+    # aqui QUEBRA a autenticação do provider. Envs definidos no chat-deployment.yaml:
+    #   SEARXNG_INSTANCE_URL=http://searxng.aihub:8080
+    #   FIRECRAWL_API_KEY=noop-tier-a          (dummy só p/ passar o gate)
+    #   FIRECRAWL_API_URL=http://127.0.0.1:9   (noop interno → scrape soft-fail)
+    #
+    # Upgrade futuro (Tier B, conteúdo completo): subir Firecrawl self-hosted e
+    # apontar FIRECRAWL_API_URL/KEY para ele — sem mexer no resto.
+    webSearch:
+      searchProvider: searxng
+      searxngInstanceUrl: "${SEARXNG_INSTANCE_URL}"
+      scraperProvider: firecrawl
+      firecrawlApiKey: "${FIRECRAWL_API_KEY}"
+      firecrawlApiUrl: "${FIRECRAWL_API_URL}"
+      rerankerType: none
+      safeSearch: 1 # 0=off, 1=moderate (default), 2=strict
+
+    # Entrada por voz / STT (task 3GMCJKYP). Whisper LOCAL self-hosted no cluster
+    # (faster-whisper, serviço whisper-stt — ver deploy/eks/whisper-stt.yaml).
+    # Custo ZERO por uso e o áudio NÃO sai do cluster (privacidade). Aponta DIRETO
+    # pro serviço (bypassa o LiteLLM: sem custo a rastrear, sem downtime do gateway).
+    # ⚠️ O `url` é o ENDPOINT COMPLETO — o STTService usa o valor cru, sem anexar
+    # /audio/transcriptions. apiKey é dummy (o serviço local não exige auth, mas o
+    # schema exige a chave como string).
+    # Escopo: só STT (fala → caixa de texto), sem TTS/modo conversa. Idioma pt fixo.
+    speech:
+      stt:
+        openai:
+          url: "http://whisper-stt.aihub:8000/v1/audio/transcriptions"
+          apiKey: "local-no-auth"
+          model: Systran/faster-whisper-base
+      speechTab:
+        speechToText:
+          # engineSTT NÃO é setado aqui de propósito: o schema só aceita
+          # openai/azureOpenAI, mas o CLIENTE só entende browser/external — copiar
+          # 'openai' pro cliente força o modo navegador. Cada usuário escolhe
+          # "External" em Configurações → Fala (ou ver follow-up p/ default no código).
+          languageSTT: pt
+          autoTranscribeAudio: true
+          autoSendText: -1 # -1 = não auto-envia; usuário revisa e envia manualmente
+
+    endpoints:
+      custom:
+        - name: "AiHub"
+          apiKey: "${LITELLM_MASTER_KEY}"
+          baseURL: "http://litellm-aihub.aihub:4000/v1"
+          models:
+            default:
+              - "claude-sonnet-4-6"
+              - "claude-opus-4-8"
+              - "claude-haiku-4-5"
+              - "gemini-2.5-pro"
+              - "gemini-3.5-flash"
+              - "gemini-3.1-flash-lite"
+            fetch: false
+          titleConvo: true
+          titleModel: "claude-haiku-4-5"
+          titlePrompt: |-
+            Gere um título curto e conciso, de no máximo 5 palavras, para a conversa a seguir. Escreva o título em português do Brasil, sem pontuação final e sem aspas. Responda apenas com o título.
+
+            Conversa:
+            {convo}
+          modelDisplayLabel: "AiHub"
+          # Default de max_tokens por conversa (usuário pode sobrescrever no
+          # painel de parâmetros). Sem isso, nenhuma camada envia max_tokens e
+          # vale o teto de 4096 do provider — respostas longas cortam no meio.
+          customParams:
+            # Obrigatório: define contra qual schema de parâmetros o max_tokens é
+            # validado. "custom" usa o schema openAI (onde max_tokens existe).
+            # Sem esta chave o backend não sobe (validação em loadCustomConfig).
+            defaultParamsEndpoint: custom
+            paramDefinitions:
+              - key: max_tokens
+                label: com_endpoint_max_output_tokens
+                labelCode: true
+                type: number
+                component: input
+                description: com_endpoint_openai_max_tokens
+                descriptionCode: true
+                optionType: model
+                columnSpan: 2
+                default: 10000

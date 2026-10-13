@@ -1,0 +1,49 @@
+**/.circleci
+**/.editorconfig
+**/.dockerignore
+**/.git
+**/.DS_Store
+**/.vscode
+**/node_modules
+
+# Specific patterns to ignore
+data-node
+meili_data*
+librechat*
+Dockerfile*
+docs
+
+# Ignore all hidden files
+.*
+
+
+# Testes não entram na imagem: não rodam em produção, aumentam a imagem e
+# descrevem cenários reais de clientes (nomes de empresa e incidentes). A mesma
+# imagem vai para todos os clientes. O build dos pacotes já exclui spec/test.
+**/__tests__
+**/__mocks__
+**/*.spec.js
+**/*.spec.jsx
+**/*.spec.ts
+**/*.spec.tsx
+**/*.test.js
+**/*.test.jsx
+**/*.test.ts
+**/*.test.tsx
+api/test
+packages/*/specs
+e2e
+
+# scripts/ é de desenvolvimento (LiteLLM e MCP falsos, seeds de análise, criação de
+# agente com o autor de um ambiente, migração do Open WebUI, fontes): nada disso roda em
+# produção. Fica só a migração que cifra, com o CREDS_KEY do ambiente, segredos de SSO
+# gravados em claro por versões antigas; a operação a roda de dentro do container, onde
+# já estão o MONGO_URI e o CREDS_KEY.
+scripts/*
+!scripts/migrate_encrypt_sso_secrets.js
+
+# Artefatos locais (ignorados pelo git) que não podem ir para a imagem
+logs
+**/logs
+**/coverage
+**/junit.xml

@@ -1,0 +1,9 @@
+{
+  "_leia": "Lista vazia desde a v0.8.7: nenhuma falha é tolerada. Falha nova bloqueia; não a ponha aqui para passar — corrija ou explique no PR. O mecanismo continua para registrar, com justificativa, uma falha de terceiro que não dê para corrigir no mesmo PR. Histórico em.",
+  "packages-api": [],
+  "data-provider": [],
+  "data-schemas": [],
+  "config": [],
+  "api": [],
+  "client": []
+}

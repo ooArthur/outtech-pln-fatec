@@ -1,0 +1,248 @@
+# LiteLLM dedicado do AiHub (namespace aihub) — Bedrock via IRSA (sem chaves estáticas)
+#
+# Pré-requisitos (fora deste manifest):
+#   1. Role IAM `litellm-aihub-bedrock` com trust no OIDC do cluster
+#      (sub: system:serviceaccount:aihub:litellm) e policy invoke-only
+#      em foundation-model/anthropic.* + inference-profile/{us,global}.anthropic.*
+#   2. Secret `litellm-aihub-secrets` (não versionado) com:
+#      LITELLM_MASTER_KEY, GEMINI_API_KEY, OPENAI_API_KEY, AZURE_AI_API_KEY
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: litellm
+  namespace: aihub
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/litellm-aihub-bedrock
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-aihub-config
+  namespace: aihub
+data:
+  config.yaml: |
+    model_list:
+      - model_name: claude-sonnet-4-6
+        litellm_params:
+          model: bedrock/us.anthropic.claude-sonnet-4-6
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: claude-opus-4-8
+        litellm_params:
+          model: bedrock/us.anthropic.claude-opus-4-8
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: claude-opus-4-7
+        litellm_params:
+          model: bedrock/us.anthropic.claude-opus-4-7
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: claude-haiku-4-5
+        litellm_params:
+          model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: claude-sonnet-5
+        litellm_params:
+          model: bedrock/us.anthropic.claude-sonnet-5
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: claude-fable-5
+        litellm_params:
+          model: bedrock/us.anthropic.claude-fable-5
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+          cache_control_injection_points:
+            - location: message
+              role: system
+      - model_name: deepseek-v3.2
+        litellm_params:
+          model: bedrock/deepseek.v3.2
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: kimi-k2.5
+        litellm_params:
+          model: bedrock/moonshotai.kimi-k2.5
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: llama-4-maverick
+        litellm_params:
+          model: bedrock/us.meta.llama4-maverick-17b-instruct-v1:0
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: mistral-large-3
+        litellm_params:
+          model: bedrock/mistral.mistral-large-3-675b-instruct
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: glm-5
+        litellm_params:
+          model: bedrock/zai.glm-5
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: nova-2-lite
+        litellm_params:
+          model: bedrock/us.amazon.nova-2-lite-v1:0
+          model_id: arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/xxxxxxxxxxxx
+          aws_region_name: us-east-1
+      - model_name: gemini-2.5-pro
+        litellm_params:
+          model: gemini/gemini-2.5-pro
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: gemini-3.1-pro
+        litellm_params:
+          model: gemini/gemini-3.1-pro-preview
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: gemini-3.5-flash
+        litellm_params:
+          model: gemini/gemini-3.5-flash
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: gemini-3.1-flash-lite
+        litellm_params:
+          model: gemini/gemini-3.1-flash-lite
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: nano-banana-pro
+        litellm_params:
+          model: gemini/gemini-3-pro-image
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: nano-banana-flash
+        litellm_params:
+          model: gemini/gemini-3.1-flash-image
+          api_key: os.environ/GEMINI_API_KEY
+      - model_name: gpt-5.4
+        litellm_params:
+          model: azure_ai/gpt-5.4
+          api_base: https://exemplo-recurso.cognitiveservices.azure.com
+          api_key: os.environ/AZURE_AI_API_KEY
+      - model_name: gpt-5.5
+        litellm_params:
+          model: azure_ai/gpt-5.5
+          api_base: https://exemplo-recurso.cognitiveservices.azure.com
+          api_key: os.environ/AZURE_AI_API_KEY
+      - model_name: gpt-5.4-mini
+        litellm_params:
+          model: azure_ai/gpt-5.4-mini
+          api_base: https://exemplo-recurso.cognitiveservices.azure.com
+          api_key: os.environ/AZURE_AI_API_KEY
+      # DeepSeek/Kimi são modelos de marketplace no Azure — o provider azure_ai
+      # usa a rota de deployments (404); a rota /models exige o provider openai/.
+      - model_name: deepseek-v4-flash
+        litellm_params:
+          model: openai/DeepSeek-V4-Flash
+          api_base: https://exemplo-recurso.cognitiveservices.azure.com/models
+          api_key: os.environ/AZURE_AI_API_KEY
+      - model_name: kimi-k2.6
+        litellm_params:
+          model: openai/Kimi-K2.6
+          api_base: https://exemplo-recurso.cognitiveservices.azure.com/models
+          api_key: os.environ/AZURE_AI_API_KEY
+    litellm_settings:
+      drop_params: true
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm-aihub
+  namespace: aihub
+  labels:
+    app: litellm-aihub
+spec:
+  replicas: 1
+  # Recreate (não RollingUpdate): mata o pod antigo ANTES de subir o novo, então
+  # o novo reusa a CPU liberada. Sem isso, o surge do RollingUpdate exige um pod
+  # extra que não agenda quando o cluster está sem CPU (incidente 2026-07-20).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: litellm-aihub
+  template:
+    metadata:
+      labels:
+        app: litellm-aihub
+    spec:
+      serviceAccountName: litellm
+      containers:
+        - name: litellm
+          # Tag estável fixa — evitar main-latest (deriva de versão a cada pull)
+          image: ghcr.io/berriai/litellm:main-stable
+          args: ["--config", "/app/config.yaml", "--port", "4000"]
+          ports:
+            - containerPort: 4000
+              name: http
+          envFrom:
+            - secretRef:
+                name: litellm-aihub-secrets
+          env:
+            - name: AWS_REGION
+              value: us-east-1
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          # startupProbe: enquanto ele não passa, liveness/readiness ficam suspensas.
+          # Dá até ~300s (30×10s) pro boot + `prisma migrate deploy` terminar sob
+          # contenção de CPU, sem a liveness matar o container no meio (Exit 137).
+          startupProbe:
+            httpGet:
+              path: /health/liveliness
+              port: 4000
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health/liveliness
+              port: 4000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/liveliness
+              port: 4000
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 3
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+      volumes:
+        - name: config
+          configMap:
+            name: litellm-aihub-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-aihub
+  namespace: aihub
+  labels:
+    app: litellm-aihub
+spec:
+  type: ClusterIP
+  selector:
+    app: litellm-aihub
+  ports:
+    - port: 4000
+      targetPort: 4000
+      name: http

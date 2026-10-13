@@ -1,0 +1,128 @@
+# Backup das camadas de dado persistente — primeiro plano (EKS, auto-gerenciado).
+#
+# Modelo: dump lógico diário → S3. Cada CronJob roda um initContainer que faz o
+# dump num emptyDir, e um container aws-cli que sobe o arquivo pro bucket.
+# Retenção (30 dias) é lifecycle rule do bucket — ver docs/deploy/restore.md.
+#
+# PRÉ-REQUISITO — criar o Secret com as credenciais do bucket (NÃO versionar chaves):
+#   kubectl -n aihub create secret generic app-backup-s3 \
+#     --from-literal=AWS_ACCESS_KEY_ID=... \
+#     --from-literal=AWS_SECRET_ACCESS_KEY=... \
+#     --from-literal=AWS_DEFAULT_REGION=us-east-1 \
+#     --from-literal=S3_BUCKET=aihub-backups \
+#     --from-literal=S3_PREFIX=eks-prod
+#
+# Schedule em UTC (k8s CronJob default). 03:00/03:30 UTC = 00:00/00:30 BRT.
+---
+# ── MongoDB (crítico: conversas, usuários, config, grants) ───────────
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: app-backup-mongodb, namespace: aihub }
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata: { labels: { app: app-backup, target: mongodb } }
+        spec:
+          restartPolicy: OnFailure
+          # Nós gerais estão saturados de requests/pods; roda nos nós dedicados
+          # do app (dedicated=ai-hub), como o chat-deployment.
+          nodeSelector:
+            eks.amazonaws.com/nodegroup: managed-ng-ai-hub3
+          tolerations:
+            - effect: NoSchedule
+              key: dedicated
+              operator: Equal
+              value: ai-hub
+          initContainers:
+            - name: dump
+              image: mongo:7
+              command: ["/bin/sh", "-c"]
+              args:
+                - mongodump --host app-mongodb --port 27017 --db AIHub --gzip --archive=/backup/dump.gz
+              volumeMounts: [{ name: scratch, mountPath: /backup }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 512Mi }
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.36.2
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  KEY="$S3_PREFIX/mongodb/$(date -u +%Y%m%d-%H%M%S).archive.gz"
+                  aws s3 cp /backup/dump.gz "s3://$S3_BUCKET/$KEY"
+                  echo "uploaded s3://$S3_BUCKET/$KEY"
+              envFrom: [{ secretRef: { name: app-backup-s3 } }]
+              volumeMounts: [{ name: scratch, mountPath: /backup }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: scratch
+              emptyDir: { sizeLimit: 2Gi }
+---
+# ── PGVector (embeddings RAG + metadados) ────────────────────────────
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: app-backup-pgvector, namespace: aihub }
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata: { labels: { app: app-backup, target: pgvector } }
+        spec:
+          restartPolicy: OnFailure
+          # Nós gerais estão saturados de requests/pods; roda nos nós dedicados
+          # do app (dedicated=ai-hub), como o chat-deployment.
+          nodeSelector:
+            eks.amazonaws.com/nodegroup: managed-ng-ai-hub3
+          tolerations:
+            - effect: NoSchedule
+              key: dedicated
+              operator: Equal
+              value: ai-hub
+          initContainers:
+            - name: dump
+              image: pgvector/pgvector:pg16
+              command: ["/bin/sh", "-c"]
+              args:
+                - PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h app-vectordb -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /backup/pg.dump
+              envFrom: [{ secretRef: { name: app-rag-db } }]
+              volumeMounts: [{ name: scratch, mountPath: /backup }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 512Mi }
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.36.2
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  KEY="$S3_PREFIX/pgvector/$(date -u +%Y%m%d-%H%M%S).dump"
+                  aws s3 cp /backup/pg.dump "s3://$S3_BUCKET/$KEY"
+                  echo "uploaded s3://$S3_BUCKET/$KEY"
+              envFrom: [{ secretRef: { name: app-backup-s3 } }]
+              volumeMounts: [{ name: scratch, mountPath: /backup }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: scratch
+              emptyDir: { sizeLimit: 2Gi }
