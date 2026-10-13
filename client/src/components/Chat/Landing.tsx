@@ -183,7 +183,7 @@ export default function Landing({ centerFormOnLanding }: { centerFormOnLanding: 
       className={`flex h-full transform-gpu flex-col items-center justify-center pb-16 transition-all duration-200 ${centerFormOnLanding ? 'max-h-full sm:max-h-0' : 'max-h-full'} ${getDynamicMargin}`}
     >
       <div ref={contentRef} className="flex flex-col items-center gap-0 p-2">
-        <BrandLogo variant="full" alt="AI Hub" className="mb-3 h-7 w-auto opacity-90" />
+        <BrandLogo variant="full" alt="OutTech Chat" className="mb-3 h-7 w-auto opacity-90" />
         {(brandTitle || brandSubtitle) && (
           <div className="mb-2 flex flex-col items-center gap-0.5 text-center">
             {/* h2: o h1 da página (sr-only) agora é do ChatView; o título da empresa fica abaixo dele. */}

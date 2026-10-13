@@ -15,11 +15,11 @@ describe('useBranding', () => {
     mockedStartup.mockReset();
   });
 
-  it('returns AIHub defaults when branding is undefined', () => {
+  it('returns default branding when branding is undefined', () => {
     mockedStartup.mockReturnValue({ data: { branding: undefined } });
     const { result } = renderHook(() => useBranding());
     expect(result.current.isCustom).toBe(false);
-    expect(result.current.logoUrl).toBe('assets/logo.svg');
+    expect(result.current.logoUrl).toBe('assets/logo-outtech.png');
     expect(result.current.iconUrl).toBe('assets/favicon.svg');
   });
 

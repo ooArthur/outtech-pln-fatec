@@ -162,7 +162,7 @@ function Footer({ className, startupConfig, configuredOnly = false }: FooterProp
           'absolute bottom-0 left-0 right-0 hidden items-center justify-center gap-2 px-2 py-2 text-center text-xs text-text-muted sm:flex md:px-[60px]'
         }
       >
-        <BrandLogo variant="icon" alt="AI Hub" className="h-4 w-auto opacity-80" />
+        <BrandLogo variant="icon" alt="OutTech Chat" className="h-4 w-auto opacity-80" />
         {footerElements.map((contentRender, index) => {
           const isLastElement = index === footerElements.length - 1;
           return (

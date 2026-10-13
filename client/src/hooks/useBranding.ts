@@ -2,7 +2,7 @@ import type { TBrandingConfig } from 'librechat-data-provider';
 import { readCachedBranding } from '~/utils/branding';
 import { useGetStartupConfig } from '~/data-provider';
 
-const DEFAULT_LOGO = 'assets/logo.svg';
+const DEFAULT_LOGO = 'assets/logo-outtech.png';
 const DEFAULT_ICON = 'assets/favicon.svg';
 
 export interface ResolvedBranding {
@@ -15,7 +15,7 @@ export interface ResolvedBranding {
   footerText?: string;
 }
 
-/** Resolve branding: startupConfig.branding → localStorage cache → AIHub default. */
+/** Resolve branding: startupConfig.branding → localStorage cache → OutTech default. */
 export default function useBranding(): ResolvedBranding {
   const { data: startupConfig } = useGetStartupConfig();
   const branding: TBrandingConfig = startupConfig?.branding ?? readCachedBranding();
